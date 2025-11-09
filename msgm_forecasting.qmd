@@ -1,0 +1,422 @@
+---
+title: "Volatile Stock(MSGM) Forecasting"
+author: "Eric L. Dias"
+format: pdf
+editor: visual
+---
+
+## Forecasting of a Volatile Stock(MSGM) using ARIMA
+
+```{r, warning=FALSE}
+library(alphavantager)
+```
+
+```{r, echo = FALSE}
+av_api_key("JKLTXBLKQ97V149M")
+```
+
+```{r, warning=FALSE}
+options(readr.show_col_types = FALSE)
+train <- av_get(symbol = "MSGM",
+                    av_fun = "TIME_SERIES_DAILY",
+                    outputsize = "full")
+train <- subset(train, timestamp >= as.Date("2025-05-08") &
+                     timestamp <= as.Date("2025-09-08"))
+```
+
+```{r, warning=FALSE}
+options(readr.show_col_types = FALSE)
+test <- av_get(symbol = "MSGM",
+                    av_fun = "TIME_SERIES_DAILY",
+                    outputsize = "full")
+test <- subset(test, timestamp >= as.Date("2025-09-09") &
+                     timestamp <= as.Date("2025-11-07"))
+
+```
+
+```{r, warning=FALSE}
+library(xts)
+train_ts <- xts(train$close, order.by = train$timestamp)
+test_ts <- xts(test$close, order.by = test$timestamp)
+```
+
+ADF Test for Stationarity
+
+```{r, warning=FALSE}
+library(tseries)
+adf.test(train_ts)
+```
+
+Take First Difference
+
+```{r, warning=FALSE}
+train_f_diff <- diff(train_ts)
+train_f_diff <- na.omit(train_f_diff)
+adf.test(train_f_diff)
+```
+
+First Difference is Stationary
+
+Now check for test_ts
+
+```{r, warning=FALSE}
+test_f_diff <- diff(test_ts)
+test_f_diff <- na.omit(test_f_diff)
+adf.test(test_f_diff)
+```
+
+First Difference not Stationary for First Difference for test_ts
+
+Try Second Difference
+
+```{r, warning=FALSE}
+test_s_diff <- diff(test_f_diff)
+test_s_diff <- na.omit(test_s_diff)
+adf.test(test_s_diff)
+```
+
+Try Third Difference
+
+```{r, warning=FALSE}
+test_t_diff <- diff(test_s_diff)
+test_t_diff <- na.omit(test_t_diff)
+adf.test(test_t_diff)
+```
+
+Third Difference is Stationary for test_ts
+
+Will use First Difference on train.
+
+ACF to find MA order
+
+```{r, warning=FALSE}
+acf(train_f_diff, main="ACF of Train First-Diff")
+```
+
+MA(0)
+
+PACF of Train First Difference
+
+```{r, warning=FALSE}
+pacf(train_f_diff, main="PACF of Train First-Diff")
+```
+
+AR(11)
+
+ARIMA(11, 1, 0)
+
+```{r, warning=FALSE}
+train_series <- train$close
+test_series <- test$close
+
+library(forecast)
+model <- Arima(train_series, order=c(11, 1, 0))
+predicted <- forecast(model, h=44)$mean
+```
+
+```{r, warning=FALSE}
+library(ggplot2)
+library(tibble)
+library(dplyr)
+
+train_dates <- train$timestamp
+test_dates <- test$timestamp
+
+plot_data <- tibble(
+  date = c(train_dates, test_dates, test_dates),
+  value = c(train_series, predicted, test_series),
+  type = c(
+    rep("Train", length(train_series)),
+    rep("Forecast", length(predicted)),
+    rep("Actual", length(test_series))
+  )
+)
+
+ggplot(plot_data, aes(x = date, y = value, color = type)) +
+  geom_line(size = 1) +
+  labs(title = "ARIMA(11, 1, 0) Forecast vs Actual",
+       x = "Date",
+       y = "Close Price",
+       color = "Series") +
+  theme_minimal()
+```
+
+Forecast Innaccurate
+
+```{r, warning=FALSE}
+mse <- mean((predicted - test_series)^2)
+cat("MSE: ", mse)
+```
+
+Try ARIMA(11, 3, 0)
+
+```{r, warning=FALSE}
+model <- Arima(train_series, order=c(11, 3, 0))
+predicted <- forecast(model, h=44)$mean
+```
+
+```{r, warning=FALSE}
+plot_data <- tibble(
+  date = c(train_dates, test_dates, test_dates),
+  value = c(train_series, predicted, test_series),
+  type = c(
+    rep("Train", length(train_series)),
+    rep("Forecast", length(predicted)),
+    rep("Actual", length(test_series))
+  )
+)
+
+ggplot(plot_data, aes(x = date, y = value, color = type)) +
+  geom_line(size = 1) +
+  labs(title = "ARIMA(11, 3, 0) Forecast vs Actual",
+       x = "Date",
+       y = "Close Price",
+       color = "Series") +
+  theme_minimal()
+```
+
+try ARIMA(11, 2, 0)
+
+```{r, warning=FALSE}
+model <- Arima(train_series, order=c(11, 2, 0))
+predicted <- forecast(model, h=44)$mean
+```
+
+```{r, warning=FALSE}
+plot_data <- tibble(
+  date = c(train_dates, test_dates, test_dates),
+  value = c(train_series, predicted, test_series),
+  type = c(
+    rep("Train", length(train_series)),
+    rep("Forecast", length(predicted)),
+    rep("Actual", length(test_series))
+  )
+)
+
+ggplot(plot_data, aes(x = date, y = value, color = type)) +
+  geom_line(size = 1) +
+  labs(title = "ARIMA(11, 2, 0) Forecast vs Actual",
+       x = "Date",
+       y = "Close Price",
+       color = "Series") +
+  theme_minimal()
+```
+
+ARIMA(11, 2, 0) doesn't account for the large price increase we see at last datapoint.
+
+Must Find Another Model.
+
+Try SARIMA
+
+```{r, eval=FALSE}
+nsdiffs(train_series)
+#showed Non Seasonal
+```
+
+Cannot fit SARIMA
+
+Try LSTM
+
+```{r, warning=FALSE}
+library(keras3)
+library(tensorflow)
+
+# Force TensorFlow to use CPU only
+tf$config$set_visible_devices(devices = list(), device_type = "GPU")
+```
+
+```{r, warning=FALSE}
+
+scaled_train <- scale(train_series)
+scaled_test <- scale(test_series)
+```
+
+```{r, warning=FALSE}
+n_steps <- 11
+n_forecast <- 44
+
+create_sequences <- function(data, n_steps, n_forecast) {
+  X <- list()
+  y <- list()
+  for (i in 1:(length(data) - n_steps - n_forecast + 1)) {
+    X[[i]] <- data[i:(i + n_steps - 1)]
+    y[[i]] <- data[(i + n_steps):(i + n_steps + n_forecast - 1)]
+  }
+  X <- array(unlist(X), dim = c(length(X), n_steps, 1))
+  y <- array(unlist(y), dim = c(length(y), n_forecast))
+  return(list(X = X, y = y))
+}
+
+seqs <- create_sequences(train_series, n_steps, n_forecast)
+X_train <- seqs$X
+y_train <- seqs$y
+
+```
+
+```{r, warning=FALSE}
+model_lstm <- keras_model_sequential() |>
+  layer_lstm(units = 50, input_shape = c(n_steps, 1)) |>
+  layer_dense(units = n_forecast)
+
+model_lstm |> compile(
+  loss = loss_huber,
+  optimizer = optimizer_rmsprop()
+)
+
+model_lstm |> fit(X_train, y_train, epochs = 100, batch_size = 5, verbose=0)
+
+```
+
+```{r, warning=FALSE}
+last_input <- tail(test_series, n_steps)
+last_input <- array(last_input, dim = c(1, n_steps, 1))
+
+forecast <- model_lstm |> predict(last_input)
+```
+
+```{r, warning=FALSE}
+plot_data <- tibble(
+  date = c(train_dates, test_dates, test_dates),
+  value = c(train_series, forecast, test_series),
+  type = c(
+    rep("Train", length(train_series)),
+    rep("Forecast", length(forecast)),
+    rep("Actual", length(test_series))
+  )
+)
+
+ggplot(plot_data, aes(x = date, y = value, color = type)) +
+  geom_line(size = 1) +
+  labs(title = "LSTM 50 Neuron Forecast vs Actual",
+       x = "Date",
+       y = "Close Price",
+       color = "Series") +
+  theme_minimal()
+```
+
+LSTM doesn't Fit Data Well
+
+Try ARIMA(11, 2, 0) + GARCH
+
+Find GARCH p and q:
+
+```{r, warning=FALSE}
+residuals_squared <- residuals(model)^2
+```
+
+Plot PACF of residuals_squared to find GARCH's p
+
+```{r, warning=FALSE}
+pacf(residuals_squared, main = "PACF of Squared Residuals")
+```
+
+p = 4
+
+Plot ACF of residuals_squared to find GARCH's q
+
+```{r, warning=FALSE}
+acf(residuals_squared, main="ACF of Squared Residuals")
+```
+
+q=5 or 12. First try 12
+
+```{r, warning=FALSE}
+library(rugarch)
+spec <- ugarchspec(
+  variance.model = list(model = "sGARCH", garchOrder = c(4, 12)),
+  mean.model = list(armaOrder = c(11, 0), include.mean = TRUE),
+  distribution.model = "norm"
+)
+```
+
+```{r, warning=FALSE}
+garch_fit <- ugarchfit(spec, data = train_series)
+```
+
+```{r, warning=FALSE}
+forecast_garch <- ugarchforecast(garch_fit, n.ahead = 44)
+
+# Forecasted volatility
+sigma_forecast <- sigma(forecast_garch)
+
+# Forecasted values
+value_forecast <- fitted(forecast_garch)
+```
+
+Plot Volatility
+
+```{r, warning=FALSE}
+plot(sigma_forecast, type = "l", main = "Forecasted Volatility")
+```
+
+We can see that the series is very volatile. Let us now see if the ARIMA(11, 2, 0) + GARCH(4, 12) is accurate.
+
+```{r, warning=FALSE}
+plot_data <- tibble(
+  date = c(train_dates, test_dates, test_dates),
+  value = c(train_series, value_forecast, test_series),
+  type = c(
+    rep("Train", length(train_series)),
+    rep("Forecast", length(value_forecast)),
+    rep("Actual", length(test_series))
+  )
+)
+
+ggplot(plot_data, aes(x = date, y = value, color = type)) +
+  geom_line(size = 1) +
+  labs(title = "ARIMA(11, 2, 0) + GARCH(4, 12) Forecast vs Actual",
+       x = "Date",
+       y = "Close Price",
+       color = "Series") +
+  theme_minimal()
+```
+
+Let us try ARIMA(11, 2, 0) + GARCH(4, 5)
+
+```{r, warning=FALSE}
+spec <- ugarchspec(
+  variance.model = list(model = "sGARCH", garchOrder = c(4, 5)),
+  mean.model = list(armaOrder = c(11, 0), include.mean = TRUE),
+  distribution.model = "norm"
+)
+```
+
+```{r, warning=FALSE}
+garch_fit <- ugarchfit(spec, data = train_series)
+```
+
+```{r, warning=FALSE}
+forecast_garch <- ugarchforecast(garch_fit, n.ahead = 44)
+
+# Forecasted volatility
+sigma_forecast <- sigma(forecast_garch)
+
+# Forecasted values
+value_forecast <- fitted(forecast_garch)
+```
+
+```{r, warning=FALSE}
+plot_data <- tibble(
+  date = c(train_dates, test_dates, test_dates),
+  value = c(train_series, value_forecast, test_series),
+  type = c(
+    rep("Train", length(train_series)),
+    rep("Forecast", length(value_forecast)),
+    rep("Actual", length(test_series))
+  )
+)
+
+ggplot(plot_data, aes(x = date, y = value, color = type)) +
+  geom_line(size = 1) +
+  labs(title = "ARIMA(11, 2, 0) + GARCH(4, 5) Forecast vs Actual",
+       x = "Date",
+       y = "Close Price",
+       color = "Series") +
+  theme_minimal()
+```
+
+Accuracy has not improved much.
+
+### Conclusion
+
+After trying various models, I have reached the conclusion that the ARIMA(11, 2, 0) model is best for the stock MSGM.
